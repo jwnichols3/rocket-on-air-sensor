@@ -5620,3 +5620,5 @@ else (state, light control, API) lives on the receiver.
 - **D-157 (2026-12-25)** **The player is a task on core 0, not part of the ESPHome loop.** The
   loop stops for every HTTP request, once a second here, and snow drawn from it would hitch each
   time. One mutex covers the glass; the task asks between 16-pixel strips whether it must stop.
+  Its frames move the `Frames` counter, because the Receiver takes a still counter for a stuck
+  panel and drops `confirmed` to `unknown`.

@@ -275,6 +275,15 @@ interval:
             server = id(server_host).state + ":" + std::to_string((int) id(server_port).state);
           if (onair_saver::update(view, clock, server))
             id(repaint_pending) = true;
+          // `Frames` is how the Receiver tells a live glass from a stuck one, and it reports the
+          // panel as not repainting when the number stands still for 90 s. A screensaver's frames
+          // count too, one for every 20, which is about once a second.
+          static uint32_t counted = 0;
+          const uint32_t drawn = onair_saver::player().frames.load();
+          if (drawn - counted >= 20) {
+            counted = drawn;
+            id(frames)++;
+          }
 
   - interval: 100ms
     then:
