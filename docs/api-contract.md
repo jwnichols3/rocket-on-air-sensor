@@ -490,6 +490,44 @@ that a table edit made while the panel is unreachable reaches it at worst one su
 later than it used to, instead of waiting for the next state write. Nothing on this API's
 surface changes.
 
+### `GET /config/savers`
+
+The screensavers a panel can play. **Passphrase-gated.** One screensaver is one `.onsaver`
+file; the byte format is `screensavers/FORMAT.md`.
+
+```json
+{
+  "savers": [
+    { "id":"village", "name":"Snowy village", "theme":"Christmas",
+      "description":"Snow over lit windows.", "etag":"9f2c4b7a10d3e865",
+      "panelBytes":1204480, "builtin":true }
+  ]
+}
+```
+
+Sorted by `theme`, then `name`. `etag` identifies the file's content: a panel holding the same
+`id` with another `etag` holds an old copy. `panelBytes` is how much of the file the panel
+downloads. The response has its own `ETag`; send it as `If-None-Match` to get a `304` while
+nothing has changed.
+
+The list merges two folders: the built-ins in the repo (`screensavers/built/`) and the uploads
+in `savers/` beside the config file. **An upload with a built-in's id replaces it** and reports
+`builtin: false`. Both folders are read on each request, so a file copied in by hand appears
+without a restart. A file that fails validation is left out and logged once.
+
+**Which screensaver shows, and when, is not here.** That is set on the panel's own page, like
+the night schedule.
+
+### `GET /config/savers/{id}/file` and `GET /config/savers/{id}/preview`
+
+**Passphrase-gated.** `404` for an unknown id.
+
+- `/file` is the raw file as `application/octet-stream`, with `Content-Length` and
+  `ETag: "<etag>"` from the catalog. `If-None-Match` gives a `304`. `?part=panel` sends only the
+  first `panelBytes` bytes, which leaves out the name, description and preview. The `ETag` still
+  identifies the whole file.
+- `/preview` is the embedded picture, `image/jpeg` or `image/png`. `404` when the file has none.
+
 ## 5c. Call claims - `PUT /calls/{sensorId}`, `DELETE /calls/{sensorId}`
 
 Added 2026-11-01 (issue 103, D-152). **This is how a call detector should write.** Several
@@ -796,6 +834,16 @@ truth is `config.devices`, a list of rows; `light` is recomputed from whichever 
   nothing is the failure this project keeps being bitten by. Edit `devices`, or omit `light`
   and let it be recomputed.
 
+### `PUT /admin/savers` and `DELETE /admin/savers/{id}`
+
+`PUT /admin/savers` takes one `.onsaver` file as the raw body. The id comes from the file, so an
+upload replaces an earlier upload with the same id. `200` with the catalog entry; `400` with the
+reason when the file is not usable; `413` when it is larger than 4 MB. Nothing is stored unless
+the answer is `200`.
+
+`DELETE /admin/savers/{id}` removes an upload: `200 {"ok":true}`. If the upload had replaced a
+built-in, the built-in is back in the catalog. `404` for an unknown id, `409` for a built-in.
+
 ### `GET /admin/health` and the device list
 
 `GET /admin/health` carries a `devices` array, because reachability is exposed nowhere else:
@@ -864,8 +912,8 @@ is not the failure mode there - the disk is.
 Two credentials, two audiences, and **neither is accepted on the other's routes.**
 
 **The passphrase** is the machine credential. It gates `GET /status`, `PUT /state`,
-`POST /state/{id}`, `/on`, `/off`, `/message`, `/events`, `/events/ws` and
-`/config/states`.
+`POST /state/{id}`, `/on`, `/off`, `/message`, `/events`, `/events/ws`,
+`/config/states` and `/config/savers` with the two routes under it.
 
 - `Authorization: Bearer <passphrase>` on anything that can send a header.
 - `?passphrase=<passphrase>` where one cannot: `EventSource`, the WebSocket upgrade, a
@@ -909,12 +957,13 @@ Shape: `{"error": "<human-readable message>"}`, plus context fields where they h
 
 | Status | When |
 |---|---|
-| `400` | Malformed JSON; missing `state`; unknown `state` id; invalid `source` shape |
+| `400` | Malformed JSON; missing `state`; unknown `state` id; invalid `source` shape; a screensaver file that is not usable |
 | `401` | Passphrase or admin session absent/wrong |
 | `403` | `POST /admin/restart`, which in the shipped service is **unconditional** (the route requires `ServerDeps.token`, which `app.ts` never supplies; configuring the passphrase does not satisfy it); `POST /admin/factory-reset` without the admin password |
-| `404` | Unknown path |
+| `404` | Unknown path; unknown screensaver id |
 | `405` | Known path, wrong method |
-| `409` | A config save whose `version` is stale; a config save that failed to write for a reason other than disk-full; a rebind that failed and was rolled back; `POST /on` or `/off` with no shortcut row configured |
+| `409` | A config save whose `version` is stale; a config save that failed to write for a reason other than disk-full; a rebind that failed and was rolled back; `POST /on` or `/off` with no shortcut row configured; deleting a built-in screensaver |
+| `413` | A screensaver upload larger than 4 MB |
 | `500` | Anything that throws out of a route and reaches the catch-all - in practice a state or message write whose persist to the state file failed. The in-memory state has already moved (§7). |
 | `507` | A config save that could not be written to disk. The running config is untouched. |
 
@@ -928,7 +977,8 @@ live `config` document on a config save that was refused or failed. Until 2026-0
 refusal merged the whole state object into a `409` and into a `403`, and a `409` from a write
 route meant *the system working, read it and carry on*. That response is gone with the pin
 (D-126). A `409` now always means a person has to change something - an unset shortcut row,
-or a config document someone else moved underneath you - so **surface it and do not retry
+a config document someone else moved underneath you, or a built-in screensaver that cannot be
+deleted - so **surface it and do not retry
 it**. A client that reads `.state` off a `409` gets `undefined`, always.
 
 ---

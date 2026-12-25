@@ -279,7 +279,8 @@ FRESH_ROOT="$SCRATCH/freshness"
 (
   APPDIR="$FRESH_ROOT"; SERVER_DIR="$APPDIR/server"; DIST_DIR="$SERVER_DIR/dist"
   ADMIN_DIR="$SERVER_DIR/public/admin"
-  mkdir -p "$SERVER_DIR/src" "$SERVER_DIR/tools" "$DIST_DIR" "$ADMIN_DIR" "$APPDIR/admin-ui/src"
+  mkdir -p "$SERVER_DIR/src" "$SERVER_DIR/tools" "$DIST_DIR" "$ADMIN_DIR" "$APPDIR/admin-ui/src" \
+    "$APPDIR/screensavers/lib"
   touch "$SERVER_DIR/src/app.ts" "$SERVER_DIR/tools/gen-build-info.mjs" "$SERVER_DIR/package.json" \
     "$SERVER_DIR/tsconfig.json" "$APPDIR/package.json" "$APPDIR/package-lock.json" \
     "$APPDIR/admin-ui/src/app.js" "$APPDIR/admin-ui/build.mjs" "$APPDIR/admin-ui/package.json"

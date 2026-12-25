@@ -1,4 +1,5 @@
 import type { Server } from 'node:http';
+import { dirname, join } from 'node:path';
 import {
   ConfigWriteError,
   defaultConfig,
@@ -15,6 +16,7 @@ import { EsphomeTextDriver } from './esphome-driver.js';
 import { FanOutDriver } from './fanout-driver.js';
 import { loadState, saveState } from './persist.js';
 import { createApiServer, errorMessage } from './server.js';
+import { BUILTIN_SAVERS, SaverCatalog } from './savers.js';
 import { createSseHub } from './sse.js';
 import { defaultState, StateStore, StateTable, UNKNOWN_ID } from './state.js';
 import { startSupervisor } from './supervise.js';
@@ -60,6 +62,8 @@ export interface AppOptions {
    * honoured, because that is the behaviour the rebind tests exist to exercise.
    */
   bind?: BindMode;
+  /** Test seam: the folder the built-in screensavers are read from. */
+  builtinSaversDir?: string;
   /** Test seam: overrides for the supervisor's timers. */
   supervise?: { pollMs?: number; reassertMs?: number; decayMs?: number };
 }
@@ -260,6 +264,11 @@ export async function createApp(opts: AppOptions): Promise<App> {
   let boundPort = 0;
   let supervisor: ReturnType<typeof startSupervisor> | undefined;
 
+  // Uploads live beside the config document. Without one there is nowhere to keep them.
+  const savers = opts.configFile
+    ? new SaverCatalog(opts.builtinSaversDir ?? BUILTIN_SAVERS, join(dirname(opts.configFile), 'savers'), log)
+    : undefined;
+
   const makeServer = (): Server =>
     createApiServer({
       store,
@@ -277,6 +286,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
       applyConfig,
       sessions,
       factoryReset,
+      savers,
     });
 
   /**

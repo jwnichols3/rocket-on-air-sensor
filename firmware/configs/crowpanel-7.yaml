@@ -16,6 +16,18 @@ packages:
 esphome:
   name: ${device_name}
   friendly_name: ${friendly_name}
+  # Screensavers need a colour panel with PSRAM, so they belong to this board and not the core.
+  includes:
+    - onair_saver_engine.h
+    - onair_saver.h
+    - onair_saver_player.h
+  on_boot:
+    # After every component's setup, like the core's own pages: the display exists by now.
+    - priority: -100
+      then:
+        - lambda: |-
+            onair_saver::begin(id(my_display), {id(saver_clock), id(saver_ampm), id(saver_status), id(saver_date)});
+            onair_saver::install_glass();
   platformio_options:
     # The N4R8's PSRAM is octal and its flash is quad. qio_opi says exactly that; the
     # default assumes both match and the board does not boot.
@@ -155,6 +167,27 @@ font:
     size: 140
     glyphs: "0123456789:-"
 
+  # The text on top of a screensaver. 4 bits per pixel: it sits on a picture, where the jagged
+  # edge of a 1-bit font shows.
+  - file: "gfonts://Roboto@700"
+    id: saver_clock
+    size: 140
+    bpp: 4
+    glyphs: "0123456789:-"
+  - file: "gfonts://Roboto@700"
+    id: saver_ampm
+    size: 50
+    bpp: 4
+    glyphs: "AMP"
+  - file: "gfonts://Roboto@700"
+    id: saver_status
+    size: 42
+    bpp: 4
+  - file: "gfonts://Roboto@500"
+    id: saver_date
+    size: 35
+    bpp: 4
+
 # ---- the repaint request, consumed (#64) -----------------------------------------
 #
 # The core sets `repaint_pending` when something that changes the picture happens; this is
@@ -215,6 +248,34 @@ interval:
           }
           call.perform();
 
+  # ---- the screensaver's half of the glass ------------------------------------------
+  #
+  # Decides every 50 ms whether one may play (onair_saver.h has the rule), so a call takes the
+  # screen back within a tick. Letting go of the glass asks for a paint of the state at once.
+  - interval: 50ms
+    then:
+      - lambda: |-
+          auto t = id(wall_clock).now();
+          onair_saver::Clock clock;
+          clock.valid = t.is_valid();
+          if (clock.valid) {
+            clock.month = t.month;
+            clock.day = t.day_of_month;
+            clock.weekday = (t.day_of_week + 5) % 7;  // ESPHome counts from Sunday = 1
+            clock.hour = t.hour;
+            clock.minute = t.minute;
+          }
+          onair::View view = onair::compute_view(
+              id(presence_key).has_state() ? id(presence_key).state : std::string(),
+              id(last_contact_ms),
+              (uint32_t) id(connection_lost_ms).state,
+              (uint32_t) id(no_data_ms).state);
+          std::string server;
+          if (!id(server_host).state.empty())
+            server = id(server_host).state + ":" + std::to_string((int) id(server_port).state);
+          if (onair_saver::update(view, clock, server))
+            id(repaint_pending) = true;
+
   - interval: 100ms
     then:
       - if:
@@ -222,7 +283,11 @@ interval:
             lambda: 'return id(repaint_pending);'
           then:
             - lambda: 'id(repaint_pending) = false;'
-            - component.update: my_display
+            # A playing screensaver owns the glass and repaints itself. The request still counts
+            # as answered: the picture on the glass is the right one.
+            - lambda: |-
+                if (!onair_saver::owns_glass())
+                  onair_saver::paint_state([] { id(my_display).update(); });
             # AFTER the update, and that is the whole point: component.update is synchronous,
             # so by the time this runs the new frame is in the framebuffer the LCD peripheral
             # is already DMAing out. Incrementing before it would acknowledge a paint that had
@@ -463,3 +528,12 @@ display:
 
       // Last statement on every path: proves the panel repainted.
       id(frames)++;
+
+text_sensor:
+  # What the screensaver is doing, or why it is not: a dark reason and a fault look the same
+  # from the doorway.
+  - platform: template
+    name: "Saver"
+    id: saver_sensor
+    update_interval: 5s
+    lambda: 'return {onair_saver::report()};'

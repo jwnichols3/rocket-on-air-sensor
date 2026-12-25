@@ -773,6 +773,12 @@ inline void render_settings(std::string &h, bool show_bench) {
     render_bench(h);
 }
 
+/// Links to pages only some boards have, set by the board's own code before the first request.
+inline const char *&board_links() {
+  static const char *links = "";
+  return links;
+}
+
 inline std::string config_page(const std::string &banner, Submitted outcome,
                                const std::string &open_id, bool show_bench = false) {
   Table table;
@@ -921,7 +927,9 @@ inline std::string config_page(const std::string &banner, Submitted outcome,
 
   // A LINK, because a query parameter nobody can see is a setting nobody can reach. The
   // bar is off the default page for bytes, not to hide it.
-  h += "<p class=\"m\"><a href=\"/onair\">Status</a> &middot; "
+  h += "<p class=\"m\">";
+  h += board_links();
+  h += "<a href=\"/onair\">Status</a> &middot; "
        "<a href=\"/onair/config?bench=1\">Beta</a> &middot; "
        "<a href=\"/?esphome=1\">ESPHome dashboard, for the server address and "
        "password</a></p>";

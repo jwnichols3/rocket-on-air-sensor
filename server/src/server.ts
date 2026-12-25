@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { accessSync, constants as fsConstants, readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { dirname, join } from 'node:path';
@@ -20,6 +21,7 @@ import { BUILD_INFO } from './build-info.js';
 import { DISPLAY_HTML } from './display.js';
 import { DOCS_HTML } from './docs-page.js';
 import { escapeHtml, repairHtml } from './repair.js';
+import { MAX_SAVER_BYTES, SAVER_ID, SaverFileError, type SaverCatalog } from './savers.js';
 import { createSseHub, type SseHub } from './sse.js';
 import {
   coerceSource,
@@ -67,6 +69,8 @@ export interface ServerDeps {
   sessions?: SessionStore;
   /** Wipe everything back to shipped defaults. Supplied by app.ts. */
   factoryReset?: () => Promise<{ ok: true } | { ok: false; status: 409 | 507; error: string }>;
+  /** The screensaver files. Absent when there is no folder to keep uploads in. */
+  savers?: SaverCatalog;
 }
 
 // `POST /state/{id}` is matched separately - it is the one route with a variable segment.
@@ -87,6 +91,8 @@ const ROUTES: Record<string, string[]> = {
   '/admin/health': ['GET'],
   '/admin/restart': ['POST'],
   '/config/states': ['GET'],
+  '/config/savers': ['GET'],
+  '/admin/savers': ['PUT'],
   '/admin/config': ['GET', 'PUT'],
   '/admin/repair': ['GET'],
   '/admin/session': ['POST', 'DELETE'],
@@ -183,6 +189,8 @@ function audienceFor(path: string): 'data' | 'admin' | 'public' {
 const STATE_ID_PATH = /^\/state\/([^/]+)$/;
 /** `PUT|DELETE /calls/{sensorId}` - call claims (D-152). */
 const CALL_PATH = /^\/calls\/([^/]+)$/;
+const SAVER_PATH = /^\/config\/savers\/([^/]+)\/(file|preview)$/;
+const ADMIN_SAVER_PATH = /^\/admin\/savers\/([^/]+)$/;
 
 const MAX_BODY_BYTES = 16 * 1024;
 const MAX_MESSAGE_CHARS = 200;
@@ -411,6 +419,22 @@ async function readBody(req: IncomingMessage): Promise<string> {
   return Buffer.concat(chunks).toString('utf8');
 }
 
+/**
+ * A binary body, or null when it is longer than `max`. The excess is read and dropped rather
+ * than cutting the connection, because a client still sending would see a network error
+ * instead of the answer.
+ */
+async function readBytes(req: IncomingMessage, max: number): Promise<Buffer | null> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req as AsyncIterable<Buffer>) {
+    size += chunk.length;
+    if (size <= max) chunks.push(chunk);
+    else chunks.length = 0;
+  }
+  return size <= max ? Buffer.concat(chunks) : null;
+}
+
 async function doWrite(
   deps: ServerDeps,
   stateId: string,
@@ -584,7 +608,11 @@ async function handle(
   // `/state/{id}` is the one route with a variable segment, so it is matched rather than
   // looked up. It still goes through the same 404/405 gate: an id that is not a row is a
   // 400 further down (with the valid ids), NOT a 404 - the path is real, the name is wrong.
-  const allowed = STATE_ID_PATH.test(path) ? ['POST'] : CALL_PATH.test(path) ? ['PUT', 'DELETE'] : ROUTES[path];
+  const allowed = STATE_ID_PATH.test(path) ? ['POST']
+    : CALL_PATH.test(path) ? ['PUT', 'DELETE']
+    : SAVER_PATH.test(path) ? ['GET']
+    : ADMIN_SAVER_PATH.test(path) ? ['DELETE']
+    : ROUTES[path];
   if (!allowed) {
     sendJson(res, 404, { error: `unknown path: ${path}` });
     return;
@@ -600,7 +628,7 @@ async function handle(
   // adding a body-reading route without updating it will cause req.resume() to eat the body first.
   const willReadBody =
     ((path === '/state' || path === '/message') && method === 'PUT') ||
-    (path === '/admin/config' && method === 'PUT') ||
+    ((path === '/admin/config' || path === '/admin/savers') && method === 'PUT') ||
     (CALL_PATH.test(path) && method === 'PUT') ||
     (path === '/admin/session' && method === 'POST') ||
     path === '/admin/factory-reset';
@@ -668,6 +696,36 @@ async function handle(
     }
     res.writeHead(200, { 'content-type': 'application/json', etag, 'cache-control': 'no-cache' });
     res.end(`${JSON.stringify({ version: table.version, updatedAt: deps.store.get().updatedAt, states: table.rows() })}\n`);
+    return;
+  }
+
+  const saverFile = SAVER_PATH.exec(path);
+  const adminSaver = ADMIN_SAVER_PATH.exec(path);
+  if (path === '/config/savers' || path === '/admin/savers' || saverFile || adminSaver) {
+    if (deps.savers === undefined) {
+      sendJson(res, 501, { error: 'no screensaver store is wired up' });
+      return;
+    }
+    // The raw path segment, not a decoded one: no valid id needs escaping, so an escaped
+    // slash or dot stays escaped and fails the pattern.
+    const id = (saverFile ?? adminSaver)?.[1];
+    if (id !== undefined && !SAVER_ID.test(id)) {
+      sendJson(res, 404, { error: 'unknown screensaver' });
+      return;
+    }
+    if (saverFile) await sendSaver(req, res, url, deps.savers, id!, saverFile[2] === 'preview');
+    else if (adminSaver) await deleteSaver(res, deps.savers, id!);
+    else if (method === 'PUT') await putSaver(req, res, deps.savers);
+    else {
+      const body = `${JSON.stringify({ savers: await deps.savers.list() })}\n`;
+      const etag = `"${createHash('sha256').update(body).digest('hex').slice(0, 16)}"`;
+      if (req.headers['if-none-match'] === etag) {
+        res.writeHead(304, { etag }).end();
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json', etag, 'cache-control': 'no-cache' });
+      res.end(body);
+    }
     return;
   }
 
@@ -1100,6 +1158,63 @@ async function handle(
  * plus at most one of three context fields - `validStates` on an unknown state id, `problems`
  * on a config document that failed validation, or the live `config` on a refused save.
  */
+
+async function sendSaver(
+  req: IncomingMessage,
+  res: ServerResponse,
+  url: URL,
+  savers: SaverCatalog,
+  id: string,
+  preview: boolean,
+): Promise<void> {
+  // A panel asking about the file it already holds is answered without reading the file.
+  const presented = req.headers['if-none-match'];
+  if (!preview && presented !== undefined) {
+    const held = await savers.find(id);
+    if (held && presented === `"${held.etag}"`) {
+      res.writeHead(304, { etag: presented }).end();
+      return;
+    }
+  }
+  const saver = await savers.open(id);
+  if (saver === null || (preview && saver.preview === null)) {
+    sendJson(res, 404, { error: saver === null ? `unknown screensaver '${id}'` : `'${id}' has no preview picture` });
+    return;
+  }
+  const { bytes, entry } = saver;
+  const body = preview ? saver.preview!.bytes
+    : url.searchParams.get('part') === 'panel' ? bytes.subarray(0, entry.panelBytes)
+    : bytes;
+  res.writeHead(200, {
+    'content-type': preview ? saver.preview!.type : 'application/octet-stream',
+    'content-length': body.length,
+    'cache-control': 'no-cache',
+    'x-content-type-options': 'nosniff',
+    ...(preview ? {} : { etag: `"${entry.etag}"` }),
+  });
+  res.end(body);
+}
+
+async function putSaver(req: IncomingMessage, res: ServerResponse, savers: SaverCatalog): Promise<void> {
+  const bytes = await readBytes(req, MAX_SAVER_BYTES);
+  if (bytes === null) {
+    sendJson(res, 413, { error: 'the file is larger than 4 MB' });
+    return;
+  }
+  try {
+    sendJson(res, 200, await savers.put(bytes));
+  } catch (err) {
+    if (!(err instanceof SaverFileError)) throw err;
+    sendJson(res, 400, { error: err.message });
+  }
+}
+
+async function deleteSaver(res: ServerResponse, savers: SaverCatalog, id: string): Promise<void> {
+  const result = await savers.remove(id);
+  if (result === 'removed') sendJson(res, 200, { ok: true });
+  else if (result === 'builtin') sendJson(res, 409, { error: `'${id}' is built in and cannot be deleted` });
+  else sendJson(res, 404, { error: `unknown screensaver '${id}'` });
+}
 
 /**
  * The ring for `POST /cycle`: a comma-separated list of row ids, in the order to walk them.

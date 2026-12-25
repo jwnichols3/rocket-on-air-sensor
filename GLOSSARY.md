@@ -5588,3 +5588,35 @@ else (state, light control, API) lives on the receiver.
   `last_contact_ms` later than `now`, and the unsigned gap wrapped - one tick of dim after every
   good poll. The tick now passes a fresh `millis()` (as `compute_view()` does) and
   `contact_should_dim()` treats a contact stamped after `now` as fresh. Host-tested.
+
+- **D-154 (2026-12-25)** **Screensavers are files the Receiver serves and the panel plays; the
+  rules for when live on the panel.** Rocket: *"make the screensaver implementation ... easy to
+  upload and add new screensavers and be able to select them"*, on holidays, after hours and on
+  weekends, with the date and time and AVAILABLE as options on top.
+
+  **A file, not firmware.** The panel has 4 MB of flash and two OTA slots, so four full pictures
+  do not fit, and a design compiled in would need a reflash. An `.onsaver` file
+  (`screensavers/FORMAT.md`) is a still background plus particles, lights and sprites that are
+  functions of the clock. The panel holds one in PSRAM. Video was not an option: a full repaint
+  is about 150 ms, so only the 16x16 tiles that changed are repainted.
+
+  **Settings on the panel (NVS), files on the Receiver.** The decision needs the panel's clock,
+  night schedule and drawn state, and it must not wait for a request. Uploads need a disk.
+
+- **D-155 (2026-12-25)** **A screensaver covers `available` and nothing else.** It needs the row
+  to be calm, refreshed within `ConnectionLostMs` and held for 10 s. Everything else takes the
+  glass within one 50 ms tick. So a panel that stops hearing the Receiver drops the screensaver
+  after a minute and shows the marked state, and the no-contact dim (D-153) never meets one. The
+  night schedule (D-138) wins: a dark screen stays dark. A preview may cover another calm row
+  for a minute, never a busy one. The row is matched by its id, `available`.
+
+- **D-156 (2026-12-25)** **Holiday beats after-hours beats any-time.** Three independent options,
+  each with a screensaver and overlay switches of its own. Work hours are one span per weekday,
+  within one day; a day can also be off (plays all day) or excluded. Holidays are up to eight
+  fixed month-and-day ranges, so one that moves, such as Thanksgiving, needs its date edited each
+  year. Defaults: holiday and after-hours on, 8:00 to 17:00 Monday to Friday, weekends off,
+  Christmas from December 24 to January 1.
+
+- **D-157 (2026-12-25)** **The player is a task on core 0, not part of the ESPHome loop.** The
+  loop stops for every HTTP request, once a second here, and snow drawn from it would hitch each
+  time. One mutex covers the glass; the task asks between 16-pixel strips whether it must stop.

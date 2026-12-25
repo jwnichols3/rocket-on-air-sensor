@@ -75,7 +75,7 @@ left. The table is not persisted, so a fresh boot shows `NO CONFIG` until the fi
 succeeds, which is correct: a table the device cannot vouch for is exactly what that branch
 is for.
 
-## The two pages the device serves
+## The pages the device serves
 
 Point a browser at the panel's IP (#33, D-57):
 
@@ -83,6 +83,8 @@ Point a browser at the panel's IP (#33, D-57):
 |---|---|---|
 | `/onair` | **none** | what the panel is showing, and why |
 | `/onair/config` | device basic auth | the local presentation overrides |
+| `/onair/savers` | device basic auth | CrowPanel only: which screensaver plays and when, work hours, holidays |
+| `/onair/glass.bmp` | device basic auth | CrowPanel only: a picture of what the LCD is showing |
 | `/` | none | redirects to the read-only `/onair` page |
 | `/?esphome=1` | device basic auth | ESPHome's stock dashboard |
 
@@ -134,6 +136,7 @@ per-device one, and set the matching `devices` row's password in `~/.onair/confi
 | `text_sensor/ConfigPull` | `version:rows:ok:failed:overrides`, for checking the pull from a shell |
 | `text_sensor/RowLabel`, `text_sensor/RowColor` | the current row **as drawn** - local override included |
 | `text_sensor/Render` | which SHAPE the display lambda drew |
+| `text_sensor/Saver` | CrowPanel only: the screensaver playing and its frame time, or why none is |
 
 `ServerHost`, `ServerPort`, the passphrase and the local overrides persist across reboots
 and across a reflash; the `!secret` values in `secrets.yaml` are first-boot defaults only.
@@ -166,7 +169,10 @@ whole subject is presentation would invite exactly the confusion D-55 came out o
 | `configs/elegoo-esp32.yaml`, `configs/crowpanel-7.yaml` | board wiring and display rendering |
 | `configs/onair-core.yaml` | shared state, profile pull, night schedule and device entities |
 | `configs/onair_table.h` | the table, the overlay, `effective()` and `compute_view()` |
-| `configs/onair_page.h` | the two web handlers |
+| `configs/onair_page.h` | the status and configuration pages |
+| `configs/onair_saver.h` | when a screensaver may play, its settings and its page (host-tested) |
+| `configs/onair_saver_engine.h` | draws an `.onsaver` file; no ESPHome in it, so it also renders previews |
+| `configs/onair_saver_player.h` | the task that downloads and plays one on the CrowPanel |
 
 Headers rather than an external component. D-40 argued a component was needed for a
 device-served page; it was not - `web_server_base::add_handler()` registers a handler on

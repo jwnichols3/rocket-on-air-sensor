@@ -10,11 +10,12 @@ assume a transport or hardware choice that isn't recorded in those three.
 
 ## Layout and the verify gate
 
-Four flat directories (D-37). `server/`, `admin-ui/` and `companion-module/` are npm
-workspaces; `firmware/` is ESPHome under uv, driven from root scripts.
+Five flat directories (D-37, D-154). `server/`, `admin-ui/` and `companion-module/` are npm
+workspaces; `firmware/` is ESPHome under uv, driven from root scripts; `screensavers/` holds
+files the Receiver serves to the panel.
 
 ```
-server/  admin-ui/  firmware/  companion-module/   docs/  deploy/
+server/  admin-ui/  firmware/  companion-module/  screensavers/   docs/  deploy/
 ```
 
 **`npm run verify` at the root is the gate** - every typecheck, every test, the

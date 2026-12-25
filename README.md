@@ -48,6 +48,7 @@ server/            Node On-air API and browser display
 admin-ui/          admin console: state table, device list, settings
 companion-module/  Bitfocus Companion module and Stream Deck presets
 firmware/          ESPHome firmware, device pages, and host tests
+screensavers/      screensavers for the panel, and the tools that build them
 ```
 
 `docs/` and `deploy/` are shared across the project.
@@ -63,6 +64,7 @@ firmware/          ESPHome firmware, device pages, and host tests
 | `PUT /message`, `DELETE /message` | Set or clear the display message |
 | `GET /events` (SSE), `GET /events/ws` (WebSocket) | Push status to machine clients |
 | `GET /config/states` | Read the versioned state table |
+| `GET /config/savers`, `PUT /admin/savers`, `DELETE /admin/savers/{id}` | List, add and delete the panel's screensavers |
 | `GET /`, `GET /admin` | Open the admin console |
 | `GET /admin/config`, `PUT /admin/config` | Read or save configuration with a version check |
 | `GET /display`, `GET /public/status`, `GET /public/events` | Public browser display and its rendering data |
