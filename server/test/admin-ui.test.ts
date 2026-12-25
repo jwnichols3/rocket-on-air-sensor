@@ -83,14 +83,18 @@ test('the SHELL discloses nothing - it is byte-identical for every caller', asyn
   // What CAN be checked precisely is that no serialised config document is embedded.
   assert.equal(/"passphrase"\s*:/.test(a), false, 'no config document is baked into the shell');
   assert.equal(/"adminPassword"\s*:/.test(a), false);
-  assert.equal(a.includes('${'), false, 'zero interpolation, so there is nowhere for one to appear');
+  // The screensaver writer is a copy of a repo file, and its error messages are template
+  // literals the BROWSER evaluates. Everything around it must hold none.
+  const own = a.replace(/<script id="saver-lib">[\s\S]*?<\/script>/, '');
+  assert.notEqual(own, a, 'the screensaver writer is in its own script element');
+  assert.equal(own.includes('${'), false, 'zero interpolation, so there is nowhere for one to appear');
 });
 
 test('every byte of data it renders comes from a gated route', () => {
   const page = html();
   // The console fetches these; each one is gated (or, for the landing tally, deliberately
   // public and deliberately thin).
-  for (const route of ['/admin/config', '/admin/session', '/status', '/public/status']) {
+  for (const route of ['/admin/config', '/admin/session', '/status', '/public/status', '/config/savers']) {
     assert.equal(page.includes(route), true, `${route} should be fetched`);
   }
   // And it holds no state vocabulary of its own - the table it edits arrives at runtime.

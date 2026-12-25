@@ -403,8 +403,9 @@ dist_is_current() {
     "$SERVER_DIR/tsconfig.json" "$APPDIR/package.json" "$APPDIR/package-lock.json" \
     -type f -newer "$DIST_DIR/build-info.json" 2>/dev/null)" || return 1
   [[ -z "$newer" ]] || return 1
+  # screensavers/lib is built into the console page.
   newer="$(find "$APPDIR/admin-ui/src" "$APPDIR/admin-ui/build.mjs" "$APPDIR/admin-ui/package.json" \
-    -type f -newer "$ADMIN_DIR/index.html" 2>/dev/null)" || return 1
+    "$APPDIR/screensavers/lib" -type f -newer "$ADMIN_DIR/index.html" 2>/dev/null)" || return 1
   [[ -z "$newer" ]]
 }
 

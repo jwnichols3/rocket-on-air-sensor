@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en" data-mode="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>On-Air panel - screensavers</title>
+<link rel="stylesheet" href="/onair.css">
+<style>
+:root { color-scheme: dark }
+[hidden] { display: none !important }
+main { max-width: 46rem }
+h2 { font-size: 1.05rem; margin: 1.6rem 0 .3rem }
+.card { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); padding: .8rem .9rem; margin: .6rem 0 }
+.top { display: flex; gap: 1rem; flex-wrap: wrap; align-items: center }
+#glass { width: 320px; max-width: 100%; aspect-ratio: 5/3; border-radius: 6px; background: var(--off); border: 1px solid var(--line-2) }
+.row { display: flex; gap: .5rem 1rem; flex-wrap: wrap; align-items: center; margin: .35rem 0 }
+.row .sp { flex: 1 }
+label { white-space: nowrap }
+.name { font-weight: 600; min-width: 9rem }
+.off .opts { opacity: .45 }
+.day { display: grid; grid-template-columns: 6.5rem 11rem auto; gap: .5rem; align-items: center; margin: .3rem 0 }
+.hol { display: grid; grid-template-columns: auto minmax(6rem, 1fr) auto auto auto auto; gap: .45rem; align-items: center; margin: .35rem 0 }
+input[type=text], input[type=time] { font: inherit; color: var(--ink); background: var(--field); border: 1px solid var(--line-2); border-radius: 6px; padding: .3rem .45rem; min-width: 0 }
+input[type=text] { width: 100% }
+.md { display: inline-flex; gap: .2rem; align-items: center }
+button:disabled { opacity: .45; cursor: default }
+.md select, .day select { padding: .3rem .4rem }
+button.go { background: var(--accent-soft); border-color: var(--accent) }
+#say { position: sticky; top: .5rem; z-index: 2 }
+@media (max-width: 560px) {
+  .hol { grid-template-columns: auto 1fr; padding-bottom: .6rem; border-bottom: 1px solid var(--line) }
+  .hol > :nth-child(n+3) { grid-column: 2; justify-self: start }
+  .day { grid-template-columns: 5.5rem minmax(0, 1fr); padding-bottom: .4rem }
+  .day .times { grid-column: 1 / -1; display: flex; gap: .5rem; align-items: center }
+  .day input[type=time] { flex: 1 }
+}
+</style>
+</head>
+<body>
+<main>
+<h1>Screensavers</h1>
+<p id="say" class="banner ok" hidden></p>
+
+<div class="card top">
+  <img id="glass" alt="What the panel shows right now">
+  <div>
+    <p><strong id="playing">Loading...</strong></p>
+    <p class="m" id="why"></p>
+    <p class="m" id="problem" style="color:var(--bad)"></p>
+    <p class="m" id="night"></p>
+    <div class="row"><button id="look">Refresh picture</button><button id="stop" hidden>Stop preview</button></div>
+  </div>
+</div>
+<p class="m">A screensaver only ever covers AVAILABLE. Any other state takes the screen back at once.</p>
+
+<h2>When to play</h2>
+<div id="rules"></div>
+<div class="row"><span class="sp"></span><button class="go" id="save-rules">Save</button></div>
+
+<h2>Work hours</h2>
+<p class="m">"After hours" plays outside these times.</p>
+<div class="card">
+  <div class="row">
+    <span class="m">Monday to Friday:</span>
+    <button data-week="08:00-17:00">8 to 5</button>
+    <button data-week="07:00-19:00">7 to 7</button>
+    <button data-week="copy">Same as Monday</button>
+  </div>
+  <div class="row">
+    <span class="m">Weekend:</span>
+    <button data-end="1">Days off</button>
+    <button data-end="0">Work 9 to 1</button>
+    <button data-end="2">No screensaver</button>
+  </div>
+  <div id="days"></div>
+  <div class="row"><span class="sp"></span><button class="go" id="save-days">Save</button></div>
+</div>
+
+<h2>Holidays</h2>
+<p class="m">Dates repeat every year. The first match in the list wins.</p>
+<div class="card">
+  <div id="holidays"></div>
+  <div class="row"><button id="add">Add a holiday</button><span class="sp"></span><button class="go" id="save-holidays">Save</button></div>
+</div>
+
+<p class="m"><a id="more" target="_blank" rel="noreferrer">Add or delete screensavers</a> on the Receiver &middot;
+<a href="/onair/config">Panel configuration</a> &middot; <a href="/onair">Status</a></p>
+</main>
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id) };
+  var DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+  var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  var RULES = [
+    ['On holidays', 'All day on the dates below, work hours included.'],
+    ['After hours', 'Outside work hours, and on days off.'],
+    ['Whenever I am available', 'Instead of the plain AVAILABLE screen, at any time.']
+  ];
+  var data, dirty = {};
+
+  function el(tag, props, kids) {
+    var e = document.createElement(tag);
+    Object.keys(props || {}).forEach(function (k) { e[k] = props[k] });
+    (kids || []).forEach(function (c) { e.append(c) });
+    return e;
+  }
+  function check(on, text) {
+    var box = el('input', { type: 'checkbox', checked: on });
+    var l = el('label', {}, [box, ' ' + text]);
+    l.box = box;
+    return l;
+  }
+  function pick(options, value) {
+    var s = el('select');
+    options.forEach(function (o) { s.append(el('option', { value: o[0], textContent: o[1] })) });
+    if (!options.some(function (o) { return o[0] === String(value) }))
+      s.append(el('option', { value: value, textContent: value + ' (missing)' }));
+    s.value = value;
+    return s;
+  }
+  function savers(value, blank) {
+    var list = data.savers.map(function (s) { return [s.id, s.name] });
+    return pick(blank ? [['', 'Holiday choice above']].concat(list) : list, value);
+  }
+  function say(ok, text) {
+    $('say').hidden = false;
+    $('say').className = 'banner ' + (ok ? 'ok' : 'err');
+    $('say').textContent = text;
+    clearTimeout(say.t);
+    if (ok) say.t = setTimeout(function () { $('say').hidden = true }, 4000);
+  }
+  function post(fields, done) {
+    fetch('/onair/savers.json', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams(fields).toString()
+    }).then(function (r) { return r.json() }).then(function (r) {
+      say(r.ok, r.note);
+      if (r.ok && done) done();
+      setTimeout(load, 700);
+      setTimeout(picture, 3500);
+    }).catch(function () { say(false, 'The panel did not answer. Try again.') });
+  }
+  function mark(id, on) { dirty[id] = on; $('save-' + id).disabled = !on }
+  function clock12(t) {
+    var h = +t.slice(0, 2);
+    return (h % 12 || 12) + t.slice(2) + (h < 12 ? ' AM' : ' PM');
+  }
+  function picture() { $('glass').src = '/onair/glass.bmp?t=' + Date.now() }
+
+  function drawNow() {
+    var s = data.savers.filter(function (x) { return x.id === data.saver })[0];
+    $('playing').textContent = data.playing ? (s ? s.name : data.saver) : 'Showing ' + (data.state || 'the state screen');
+    $('why').textContent = data.why;
+    $('problem').textContent = data.problem;
+    $('night').textContent = data.night ? 'The night schedule turns the screen off from ' + clock12(data.night[0]) + ' to ' + clock12(data.night[1]) + '.' : '';
+    $('stop').hidden = !data.preview;
+    $('more').href = 'http://' + data.server + '/';
+  }
+
+  function drawRules() {
+    $('rules').textContent = '';
+    data.rules.forEach(function (r, i) {
+      var on = check(r.on, RULES[i][0]); on.className = 'name';
+      var saver = savers(r.saver), clock = check(r.clock, 'Date and time'), status = check(r.status, 'AVAILABLE');
+      var play = el('button', { textContent: 'Preview', onclick: function () {
+        post({ action: 'preview', saver: saver.value, clock: +clock.box.checked, status: +status.box.checked });
+      } });
+      var card = el('div', { className: 'card' }, [
+        el('div', { className: 'row' }, [on, el('span', { className: 'm', textContent: RULES[i][1] })]),
+        el('div', { className: 'row opts' }, [saver, el('span', { className: 'm', textContent: 'On top:' }), clock, status, el('span', { className: 'sp' }), play])
+      ]);
+      var shade = function () { card.classList.toggle('off', !on.box.checked) };
+      on.box.addEventListener('change', shade); shade();
+      card.read = function () { return [+on.box.checked, +clock.box.checked, +status.box.checked, saver.value].join('.') };
+      $('rules').append(card);
+    });
+  }
+
+  function drawDays() {
+    $('days').textContent = '';
+    data.days.forEach(function (d, i) {
+      var mode = pick([['0', 'Work hours'], ['1', 'Day off'], ['2', 'No screensaver']], d.mode);
+      var a = el('input', { type: 'time', value: d.start }), b = el('input', { type: 'time', value: d.end });
+      var times = el('span', { className: 'times' }, [a, ' to ', b]);
+      var row = el('div', { className: 'day' }, [el('span', { textContent: DAYS[i] }), mode, times]);
+      var show = function () { times.hidden = mode.value !== '0' };
+      mode.addEventListener('change', show); show();
+      row.read = function () { return mode.value + '.' + a.value + '.' + b.value };
+      row.set = function (m, from, to) { mode.value = m; if (from) { a.value = from; b.value = to } show(); mark('days', true) };
+      row.get = function () { return [mode.value, a.value, b.value] };
+      $('days').append(row);
+    });
+  }
+
+  function monthDay(value, before) {
+    var p = value.split('-'), days = [];
+    for (var i = 1; i < 32; i++) days.push([String(i).padStart(2, '0'), String(i)]);
+    var m = pick(MONTHS.map(function (n, i) { return [String(i + 1).padStart(2, '0'), n] }), p[0]), d = pick(days, p[1]);
+    var e = el('span', { className: 'md' }, [before || '', m, d]);
+    e.read = function () { return m.value + '-' + d.value };
+    return e;
+  }
+  function addHoliday(h) {
+    var on = el('input', { type: 'checkbox', checked: h.on, title: 'On' });
+    var name = el('input', { type: 'text', value: h.name, maxLength: 24, placeholder: 'Name' });
+    var from = monthDay(h.from), to = monthDay(h.to, 'to '), saver = savers(h.saver, true);
+    var row = el('div', { className: 'hol' }, [on, name, from, to, saver]);
+    row.append(el('button', { className: 'danger', textContent: 'Remove', onclick: function () { row.remove(); mark('holidays', true) } }));
+    row.read = function () {
+      return [+on.checked, from.read(), to.read(), saver.value, name.value.replace(/[.,]/g, ' ')].join('.');
+    };
+    $('holidays').append(row);
+  }
+
+  function read(id) { return Array.from($(id).children).map(function (e) { return e.read() }).join(',') }
+  function saver(id) {
+    $('save-' + id).onclick = function () {
+      var f = { action: 'save' };
+      f[id] = read(id);
+      post(f, function () { mark(id, false) });
+    };
+    ['input', 'change'].forEach(function (ev) { $(id).addEventListener(ev, function () { mark(id, true) }) });
+    mark(id, false);
+  }
+
+  // Edits on the page survive the regular refresh: a part is redrawn only while it is unchanged.
+  function load() {
+    return fetch('/onair/savers.json', { cache: 'no-store' }).then(function (r) { return r.json() }).then(function (d) {
+      var before = data && JSON.stringify([data.savers, data.rules, data.days, data.holidays]);
+      data = d;
+      drawNow();
+      if (before === JSON.stringify([d.savers, d.rules, d.days, d.holidays])) return;
+      if (!dirty.rules) drawRules();
+      if (!dirty.days) drawDays();
+      if (!dirty.holidays) { $('holidays').textContent = ''; d.holidays.forEach(addHoliday) }
+    }).catch(function () { $('playing').textContent = 'The panel is not answering.' });
+  }
+
+  ['rules', 'days', 'holidays'].forEach(saver);
+  $('add').onclick = function () {
+    if ($('holidays').children.length >= 8) return say(false, 'There is room for eight holidays.');
+    addHoliday({ on: true, name: '', from: '01-01', to: '01-01', saver: '' });
+    mark('holidays', true);
+  };
+  document.querySelectorAll('[data-week]').forEach(function (b) {
+    b.onclick = function () {
+      var rows = $('days').children, monday = rows[0].get(), t = b.dataset.week.split('-');
+      for (var i = 0; i < 5; i++) b.dataset.week === 'copy' ? rows[i].set(monday[0], monday[1], monday[2]) : rows[i].set('0', t[0], t[1]);
+    };
+  });
+  document.querySelectorAll('[data-end]').forEach(function (b) {
+    b.onclick = function () {
+      [5, 6].forEach(function (i) { $('days').children[i].set(b.dataset.end, b.dataset.end === '0' && '09:00', '13:00') });
+    };
+  });
+  $('stop').onclick = function () { post({ action: 'stop' }) };
+  $('look').onclick = function () { load(); picture() };
+  load().then(picture);
+  setInterval(load, 5000);
+})();
+</script>
+</body>
+</html>

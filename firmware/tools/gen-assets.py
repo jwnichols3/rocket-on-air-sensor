@@ -31,6 +31,7 @@ OUT = HERE / "configs" / "onair_assets.h"
 FILES = [
     ("onair.css", "ONAIR_CSS_GZ", "text/css"),
     ("onair.js", "ONAIR_JS_GZ", "text/javascript"),
+    ("savers.html", "ONAIR_SAVERS_GZ", "text/html"),
 ]
 
 

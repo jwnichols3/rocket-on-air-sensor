@@ -26,7 +26,7 @@
     "docs:page": "node server/tools/gen-docs.mjs",
     "docs:page:check": "node server/tools/gen-docs.mjs --check",
     "test:firmware": "bash firmware/test/run.sh",
-    "test:browser": "node firmware/test/browser/test-page.mjs",
+    "test:browser": "node firmware/test/browser/test-page.mjs && node firmware/test/browser/test-savers.mjs",
     "test:browser:live": "node firmware/test/browser/test-page.mjs --live",
     "version:check": "node scripts/version.mjs check",
     "version:set": "node scripts/version.mjs set",

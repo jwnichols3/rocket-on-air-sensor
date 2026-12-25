@@ -180,6 +180,30 @@ h3 { margin: 0 0 10px; font-size: 15px; }
       display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 13px;
       overflow: hidden; white-space: nowrap; margin-top: 4px; }
 
+/* ---- screensavers ---- */
+.savers-where { display: flex; align-items: center; gap: 6px 10px; flex-wrap: wrap; margin-bottom: 14px; }
+.saver-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+              gap: 14px; margin-bottom: 26px; }
+.saver { border: 1px solid var(--border); border-radius: 8px; background: var(--card);
+         overflow: hidden; display: flex; flex-direction: column; }
+.saver-pic { aspect-ratio: 5 / 3; width: 100%; background: var(--bg); object-fit: cover; display: block;
+             border-bottom: 1px solid var(--border); }
+.saver-foot { display: flex; align-items: center; gap: 8px; padding: 10px 12px; }
+.saver-name { font-weight: 700; overflow-wrap: anywhere; }
+.saver-theme::first-letter { text-transform: uppercase; }
+.saver-foot .btn, .saver-foot .badge { flex: none; }
+.drop { border: 1px dashed var(--muted); border-radius: 8px; padding: 18px; display: flex;
+        align-items: center; gap: 12px; flex-wrap: wrap; }
+.drop.over { border-color: var(--focus); background: var(--card); }
+.ok { color: var(--ok); }
+#saver-add-err, #saver-done { margin-top: 8px; }
+.maker { margin-top: 16px; display: grid; gap: 16px; }
+.maker canvas { width: 100%; height: auto; border: 1px solid var(--border); border-radius: 8px;
+                display: block; cursor: grab; touch-action: none; }
+.maker .fields { max-width: none; margin: 0; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+.maker .field { align-content: start; }
+.field input[type="range"] { padding: 7px 0; border: 0; background: transparent; }
+
 /* ---- device rows: the same row, with a name where the colour pair goes ---- */
 .swatch.plain { background: var(--bg); color: var(--text); }
 .badge.primary { color: var(--ok); }

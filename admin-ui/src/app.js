@@ -10,7 +10,7 @@
 // LAYOUT (#52, D-82). The command surface - tally, caution, chips - sits above every
 // section and is identical in both views, so the job this page is opened for costs one
 // glance and zero navigation. The rail below it REVEALS one section and hides the rest; it
-// never scrolls. Simple view carries the two sections that hold things you set.
+// never scrolls. Simple view carries the sections that hold things you set.
 
 var DRAFT_KEY = 'onair.draft.v1';
 var VIEW_KEY = 'onair.view.v1';
@@ -61,7 +61,7 @@ function api(path, opts) {
   opts = opts || {};
   var headers = opts.headers || {};
   if (session) headers['authorization'] = 'Bearer ' + session;
-  if (opts.body) headers['content-type'] = 'application/json';
+  if (opts.body && !headers['content-type']) headers['content-type'] = 'application/json';
   return fetch(path, { method: opts.method || 'GET', headers: headers, body: opts.body }).then(function (r) {
     return r.text().then(function (text) {
       var body = null;
@@ -123,6 +123,7 @@ function bootPreferences() {
 var SECTIONS = [
   { id: 'status', label: 'Status', simple: false },
   { id: 'states', label: 'States', simple: true },
+  { id: 'savers', label: 'Screensavers', simple: true },
   { id: 'admin', label: 'Admin', simple: true },
   { id: 'network', label: 'Network', simple: false },
   { id: 'device', label: 'Device connection', simple: false }
@@ -138,6 +139,7 @@ function showSection(id) {
   SECTIONS.forEach(function (s) {
     $('sec-' + s.id).hidden = s.id !== id;
   });
+  if (id === 'savers') loadSavers();
   renderRail();
 }
 
@@ -1170,6 +1172,386 @@ function confirmDeleteDevice(row) {
   });
 }
 
+// ---------------------------------------------------------------- screensavers
+//
+// Uploads and deletions apply at once and are NOT part of the draft: they are files, not
+// fields of the config document, so the staged count has nothing to say about them.
+
+var savers = [];
+var saverPics = {};   // id -> { etag, url }, so a picture is fetched once per version of a file
+var maker = null;     // the picture being turned into a screensaver, or null
+
+// Reading the catalog takes the machine passphrase. The admin session is not accepted there.
+function saverFetch(path) {
+  return fetch('/config/savers' + path, { headers: { authorization: 'Bearer ' + live.auth.passphrase } });
+}
+
+function loadSavers() {
+  return saverFetch('').then(function (r) {
+    return r.json().then(function (body) {
+      if (!r.ok) throw new Error(body.error);
+      savers = body.savers;
+      $('savers-err').hidden = true;
+      renderSavers();
+    });
+  }).catch(function (e) {
+    $('savers-err').textContent = 'The screensavers could not be loaded: ' + e.message;
+    $('savers-err').hidden = false;
+  });
+}
+
+function renderSavers() {
+  var box = $('saver-cards');
+  clear(box);
+  savers.forEach(function (s) { box.appendChild(saverNode(s)); });
+  if (savers.length === 0) box.appendChild(el('div', 'muted', 'No screensavers yet.'));
+
+  var themes = $('maker-themes');
+  clear(themes);
+  savers.map(function (s) { return s.theme; })
+    .filter(function (t, i, all) { return t && all.indexOf(t) === i; })
+    .forEach(function (t) { var o = el('option'); o.value = t; themes.appendChild(o); });
+}
+
+function saverNode(s) {
+  var node = el('div', 'saver');
+  node.dataset.id = s.id;
+  node.title = s.description;
+  var pic = el('img', 'saver-pic');
+  pic.alt = '';
+  node.appendChild(pic);
+  showSaverPic(s, pic);
+
+  var foot = el('div', 'saver-foot');
+  var words = el('div', 'row-meta');
+  words.appendChild(el('div', 'saver-name', s.name));
+  words.appendChild(el('div', 'muted saver-theme', s.theme));
+  foot.appendChild(words);
+  if (s.builtin) foot.appendChild(el('span', 'badge off', 'Built in'));
+  else {
+    var del = el('button', 'btn small danger-btn', 'Delete');
+    del.type = 'button';
+    del.setAttribute('aria-label', 'Delete ' + s.name);
+    del.addEventListener('click', function () { confirmDeleteSaver(s); });
+    foot.appendChild(del);
+  }
+  node.appendChild(foot);
+  return node;
+}
+
+// An <img> cannot send a header, so the picture is fetched and shown from a blob URL.
+function showSaverPic(s, img) {
+  var held = saverPics[s.id];
+  if (held && held.etag === s.etag) { img.src = held.url; return; }
+  saverFetch('/' + s.id + '/preview').then(function (r) { return r.ok ? r.blob() : null; }).then(function (blob) {
+    if (!blob) return;
+    if (saverPics[s.id]) URL.revokeObjectURL(saverPics[s.id].url);
+    saverPics[s.id] = { etag: s.etag, url: URL.createObjectURL(blob) };
+    img.src = saverPics[s.id].url;
+  }).catch(function () { /* the card still has its name and its button */ });
+}
+
+function confirmDeleteSaver(s) {
+  openModal('Delete ' + s.name + '?', [
+    'The file is deleted and cannot be recovered.',
+    'If it replaced a built-in screensaver, the built-in one comes back.'
+  ], 'Delete', null, function (_, errLine) {
+    api('/admin/savers/' + s.id, { method: 'DELETE' }).then(function (r) {
+      if (r.status !== 200) { errLine.textContent = (r.body && r.body.error) || ('failed: ' + r.status); return; }
+      $('modal').hidden = true;
+      $('saver-done').textContent = 'Deleted ' + s.name + '.';
+      loadSavers();
+    }, function () { errLine.textContent = 'No answer from the service.'; });
+    return false; // the modal closes itself on success
+  });
+}
+
+// Which one shows, and when, is set on the panel itself, so the console points there.
+function renderSaverLink() {
+  var box = $('savers-where');
+  clear(box);
+  box.appendChild(el('span', null, 'Choose which screensaver shows, and when, on the panel\'s own page.'));
+  var primary = live.devices.filter(function (d) { return d.primary; })[0];
+  panelLink(box, 'Panel screensaver settings', envInfo.effective.host || (primary && primary.host), '/onair/savers');
+}
+
+// ---- adding one
+
+function saverError(message) {
+  $('saver-add-err').textContent = message || '';
+  if (message) $('saver-done').textContent = '';
+}
+
+function takeSaverFile(file) {
+  saverError('');
+  $('saver-done').textContent = '';
+  if (/\.onsaver$/i.test(file.name)) {
+    closeMaker();
+    file.arrayBuffer().then(function (buf) { offerSaver(new Uint8Array(buf)); });
+    return;
+  }
+  var url = URL.createObjectURL(file);
+  var img = new Image();
+  img.src = url;
+  // decode() is what makes HEIC work where the browser can read it, and fail cleanly where not.
+  img.decode().then(function () { openMaker(img, file.name.replace(/\.[^.]*$/, '')); }, function () {
+    saverError('This browser cannot open that picture. Try a JPEG or PNG.');
+  }).then(function () { URL.revokeObjectURL(url); });
+}
+
+/** Asks before replacing, then uploads. The id is read out of the file (screensavers/FORMAT.md). */
+function offerSaver(bytes) {
+  var id = String.fromCharCode.apply(null, bytes.subarray(64, 96)).replace(/\0+$/, '');
+  return loadSavers().then(function () {
+    var held = savers.filter(function (s) { return s.id === id; })[0];
+    if (!held) return sendSaver(bytes);
+    openModal('Replace ' + held.name + '?', [held.builtin
+      ? 'It is built in. Yours is used instead, and deleting yours brings it back.'
+      : 'A screensaver with this name already exists. It is overwritten.'
+    ], 'Replace', null, function () { sendSaver(bytes); });
+  });
+}
+
+function sendSaver(bytes) {
+  $('maker-add').disabled = true;
+  return api('/admin/savers', {
+    method: 'PUT', body: bytes, headers: { 'content-type': 'application/octet-stream' }
+  }).then(function (r) {
+    if (r.status !== 200) throw new Error((r.body && r.body.error) || ('failed: ' + r.status));
+    closeMaker();
+    $('saver-done').textContent = 'Added ' + r.body.name + '.';
+    return loadSavers();
+  }).catch(function (e) {
+    saverError('Not added: ' + e.message);
+  }).then(function () { $('maker-add').disabled = false; });
+}
+
+// ---- making one from a picture
+
+var CLOCK_Y = { top: 110, middle: 240, bottom: 370 };
+// Wider than the glass on every side, so a flake wraps round where nobody can see it.
+var AROUND = [-24, -24, 848, 528];
+
+function alphaBlock(w, h) { return { width: w, height: h, data: new Uint8Array(w * h).fill(255) }; }
+function mask(frame) { return { kind: 'mask', frames: [frame] }; }
+
+// Each choice in "Falling on top", in the words packSaver takes: assets and layers.
+var FALLING = {
+  none: function () { return { assets: {}, layers: [] }; },
+  lightSnow: function () { return snow(60, 26, 8, [-6, 6]); },
+  heavySnow: function () { return snow(150, 70, 18, [6, 24]); },
+  embers: function () {
+    return {
+      assets: { emberSmall: mask(SaverMasks.soft(3)), emberBig: mask(SaverMasks.soft(5)) },
+      layers: [{ type: 'particles', asset: ['emberSmall', 'emberBig'], blend: 'add', count: 70, alpha: [120, 255],
+                 colors: ['#ff7a1a', '#ffb347', '#ff4d0d'], region: [0, 180, 800, 320],
+                 vx: [-10, 10], vy: [-70, -25], swayPx: 12, swayMs: 3000, lifeMs: 5000 }]
+    };
+  },
+  confetti: function () {
+    return {
+      assets: { stripTall: mask(alphaBlock(5, 11)), stripWide: mask(alphaBlock(11, 5)), square: mask(alphaBlock(7, 7)) },
+      layers: [{ type: 'particles', asset: ['stripTall', 'stripWide', 'square'], count: 90, alpha: [200, 255],
+                 colors: ['#ff4d6d', '#ffd166', '#06d6a0', '#4dabf7', '#b197fc', '#ffffff'], region: AROUND,
+                 vx: [-10, 10], vy: [45, 110], swayPx: 18, swayMs: 2200 }]
+    };
+  }
+};
+
+function snow(far, near, flakes, wind) {
+  function layer(asset, count, alpha, vy, swayPx) {
+    return { type: 'particles', asset: asset, count: count, alpha: alpha, region: AROUND,
+             vx: wind, vy: vy, swayPx: swayPx, swayMs: 5000 };
+  }
+  return {
+    assets: { far: mask(SaverMasks.soft(2.5)), near: mask(SaverMasks.soft(4)), flake: mask(SaverMasks.flake(8)) },
+    layers: [layer('far', far, [90, 170], [16, 32], 6), layer('near', near, [140, 230], [32, 58], 12),
+             layer('flake', flakes, [170, 240], [38, 62], 18)]
+  };
+}
+
+/** Repeatable noise in 0-1, so a particle keeps its place from one frame to the next. */
+function noise(i, k) {
+  var v = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453;
+  return v - Math.floor(v);
+}
+function between(range, t) { return range[0] + (range[1] - range[0]) * t; }
+
+function makerEffects() {
+  var picked = FALLING[$('maker-fall').value]();
+  if (!$('maker-stars').checked) return picked;
+  var points = [];
+  for (var i = 0; i < 45; i++) {
+    points.push({ x: 10 + noise(i, 1) * 780, y: 8 + Math.pow(noise(i, 2), 1.4) * 190,
+                  color: i % 3, phase: Math.floor(noise(i, 3) * 256) });
+  }
+  picked.assets.star = mask(SaverMasks.glow(5));
+  picked.assets.starPoints = { kind: 'points', points: points };
+  picked.layers.unshift({ type: 'lights', asset: 'star', points: 'starPoints', mode: 'twinkle', blend: 'add',
+                          periodMs: 3200, alpha: [30, 230], colors: ['#ffffff', '#cfe3ff', '#fff1c9'] });
+  return picked;
+}
+
+/** Where the picture sits: scaled to cover 800x480, with the spare part on one side only. */
+function makerFit() {
+  var w = maker.img.naturalWidth, h = maker.img.naturalHeight;
+  var scale = Math.max(800 / w, 480 / h);
+  return { w: w * scale, h: h * scale, spareX: w * scale - 800, spareY: h * scale - 480 };
+}
+
+function drawMakerPicture() {
+  var fit = makerFit();
+  var ctx = maker.picture.getContext('2d', { willReadFrequently: true });
+  ctx.imageSmoothingQuality = 'high';
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, 800, 480);
+  ctx.drawImage(maker.img, -fit.spareX * maker.crop / 100, -fit.spareY * maker.crop / 100, fit.w, fit.h);
+}
+
+function tinted(name, color) {
+  var key = name + color;
+  if (maker.tints[key]) return maker.tints[key];
+  var frame = maker.effects.assets[name].frames[0];
+  var c = document.createElement('canvas');
+  c.width = frame.width; c.height = frame.height;
+  var ctx = c.getContext('2d');
+  var px = ctx.createImageData(frame.width, frame.height);
+  var rgb = parseInt(color.slice(1), 16);
+  for (var i = 0; i < frame.data.length; i++) {
+    px.data.set([rgb >> 16, (rgb >> 8) & 255, rgb & 255, frame.data[i]], i * 4);
+  }
+  ctx.putImageData(px, 0, 0);
+  maker.tints[key] = c;
+  return c;
+}
+
+/** The picture with its effects at one moment. An approximation of what the panel plays. */
+function drawMakerScene(ctx, ms) {
+  ctx.drawImage(maker.picture, 0, 0);
+  maker.effects.layers.forEach(function (layer) {
+    var names = [].concat(layer.asset);
+    var colors = layer.colors || ['#ffffff'];
+    ctx.globalCompositeOperation = layer.blend === 'add' ? 'lighter' : 'source-over';
+    function stamp(i, color, x, y, alpha) {
+      var c = tinted(names[i % names.length], color);
+      ctx.globalAlpha = alpha / 255;
+      ctx.drawImage(c, Math.round(x - c.width / 2), Math.round(y - c.height / 2));
+    }
+    if (layer.type === 'lights') {
+      maker.effects.assets[layer.points].points.forEach(function (p, i) {
+        var swing = 0.5 + 0.5 * Math.sin(2 * Math.PI * (ms / layer.periodMs + p.phase / 256));
+        stamp(i, colors[p.color], p.x, p.y, between(layer.alpha, swing));
+      });
+      return;
+    }
+    var r = layer.region;
+    for (var i = 0; i < layer.count; i++) {
+      var life = layer.lifeMs ? ms / layer.lifeMs + noise(i, 9) : 0;
+      var birth = Math.floor(life);
+      var seconds = layer.lifeMs ? (life - birth) * layer.lifeMs / 1000 : ms / 1000;
+      var x = noise(i, 1 + birth) * r[2] + between(layer.vx, noise(i, 3)) * seconds;
+      var y = noise(i, 2 + birth) * r[3] + between(layer.vy, noise(i, 4)) * seconds;
+      if (!layer.lifeMs) { x = ((x % r[2]) + r[2]) % r[2]; y = ((y % r[3]) + r[3]) % r[3]; }
+      x += layer.swayPx * Math.sin(2 * Math.PI * (ms / layer.swayMs + noise(i, 5)));
+      var fade = layer.lifeMs ? Math.sin(Math.PI * (life - birth)) : 1;
+      stamp(i, colors[i % colors.length], r[0] + x, r[1] + y, between(layer.alpha, noise(i, 6)) * fade);
+    }
+  });
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+function drawSampleClock(ctx) {
+  var y = CLOCK_Y[$('maker-text').value];
+  ctx.save();
+  ctx.fillStyle = '#fff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.shadowColor = 'rgba(0,0,0,0.7)';
+  ctx.shadowBlur = 12;
+  ctx.font = '700 104px system-ui, sans-serif';
+  ctx.fillText('10:24', 400, y - 18);
+  ctx.font = '600 30px system-ui, sans-serif';
+  ctx.fillText('Friday, December 25', 400, y + 56);
+  ctx.restore();
+}
+
+function openMaker(img, name) {
+  var picture = document.createElement('canvas');
+  picture.width = 800; picture.height = 480;
+  maker = { img: img, picture: picture, crop: 50, effects: null, tints: {} };
+  var fit = makerFit();
+  $('maker-crop').value = 50;
+  $('maker-crop').disabled = fit.spareX < 1 && fit.spareY < 1;
+  $('maker-name').value = name.replace(/[-_]+/g, ' ').slice(0, 48);
+  if (!$('maker-theme').value) $('maker-theme').value = 'My pictures';
+  drawMakerPicture();
+  refreshMakerEffects();
+  $('saver-maker').hidden = false;
+  playMaker(maker);
+}
+
+function refreshMakerEffects() {
+  if (!maker) return;
+  maker.effects = makerEffects();
+  maker.tints = {};
+}
+
+function closeMaker() {
+  maker = null;
+  $('saver-maker').hidden = true;
+}
+
+/** Animates the preview until this picture is closed or replaced by another. */
+function playMaker(mine) {
+  requestAnimationFrame(function (ms) {
+    if (maker !== mine) return;
+    if (section === 'savers') {
+      var ctx = $('maker-canvas').getContext('2d');
+      drawMakerScene(ctx, ms);
+      drawSampleClock(ctx);
+    }
+    playMaker(mine);
+  });
+}
+
+function setMakerCrop(value) {
+  maker.crop = Math.min(100, Math.max(0, value));
+  $('maker-crop').value = maker.crop;
+  drawMakerPicture();
+}
+
+/** A 400x240 JPEG of the scene without the sample clock, for the cards. */
+function makerPreview() {
+  var full = document.createElement('canvas');
+  full.width = 800; full.height = 480;
+  drawMakerScene(full.getContext('2d'), 20000);
+  var small = document.createElement('canvas');
+  small.width = 400; small.height = 240;
+  var ctx = small.getContext('2d');
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(full, 0, 0, 400, 240);
+  return new Promise(function (resolve) { small.toBlob(resolve, 'image/jpeg', 0.85); })
+    .then(function (blob) { return blob.arrayBuffer(); })
+    .then(function (buf) { return new Uint8Array(buf); });
+}
+
+function addMadeSaver() {
+  saverError('');
+  var name = $('maker-name').value.trim();
+  var id = slugify(name).slice(0, 31).replace(/-+$/, '');
+  if (!id) { saverError('The name needs at least one letter or digit.'); return; }
+  makerPreview().then(function (preview) {
+    if (!maker) return; // cancelled while the preview was being made
+    return offerSaver(SaverPack.packSaver({
+      id: id, name: name, theme: $('maker-theme').value.trim(), description: '',
+      background: { image: maker.picture.getContext('2d').getImageData(0, 0, 800, 480) },
+      text: { x: 400, y: CLOCK_Y[$('maker-text').value], align: 'center', color: '#ffffff', shadow: 170 },
+      assets: maker.effects.assets, layers: maker.effects.layers, preview: preview
+    }));
+  }).catch(function (e) { saverError('Not added: ' + e.message); });
+}
+
 function renderAll() {
   renderCommit();
   renderTally();
@@ -1179,6 +1561,7 @@ function renderAll() {
   renderRows();
   renderDevices();
   renderFields();
+  renderSaverLink();
   renderRail();
 }
 
@@ -1387,6 +1770,36 @@ $('add-device').addEventListener('click', function () {
   syncLight(); saveDraft(); renderDevices(); renderCommit(); renderRail();
 });
 $('factory-reset').addEventListener('click', factoryReset);
+
+$('saver-choose').addEventListener('click', function () { $('saver-file').click(); });
+$('saver-file').addEventListener('change', function () {
+  if (this.files[0]) takeSaverFile(this.files[0]);
+  this.value = ''; // so choosing the same file again is still a change
+});
+$('saver-drop').addEventListener('dragover', function (e) { e.preventDefault(); this.classList.add('over'); });
+$('saver-drop').addEventListener('dragleave', function () { this.classList.remove('over'); });
+$('saver-drop').addEventListener('drop', function (e) {
+  e.preventDefault();
+  this.classList.remove('over');
+  if (e.dataTransfer.files[0]) takeSaverFile(e.dataTransfer.files[0]);
+});
+$('maker-crop').addEventListener('input', function () { setMakerCrop(Number(this.value)); });
+var dragFrom = null;
+$('maker-canvas').addEventListener('pointerdown', function (e) {
+  this.setPointerCapture(e.pointerId);
+  dragFrom = { x: e.clientX, y: e.clientY };
+});
+$('maker-canvas').addEventListener('pointermove', function (e) {
+  if (!maker || !this.hasPointerCapture(e.pointerId)) return;
+  var fit = makerFit();
+  var spare = Math.max(fit.spareX, fit.spareY);
+  var moved = (fit.spareX > fit.spareY ? e.clientX - dragFrom.x : e.clientY - dragFrom.y) * 800 / this.clientWidth;
+  dragFrom = { x: e.clientX, y: e.clientY };
+  if (spare >= 1) setMakerCrop(maker.crop - moved * 100 / spare);
+});
+['maker-fall', 'maker-stars'].forEach(function (id) { $(id).addEventListener('change', refreshMakerEffects); });
+$('maker-cancel').addEventListener('click', closeMaker);
+$('saver-maker').addEventListener('submit', function (e) { e.preventDefault(); addMadeSaver(); });
 
 $('view-simple').addEventListener('click', function () { setView('simple'); });
 $('view-advanced').addEventListener('click', function () { setView('advanced'); });

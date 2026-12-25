@@ -17,7 +17,7 @@
 // the routes, the auth waiver and the poll are the shipped ones.
 
 import { chromium } from 'playwright';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -40,11 +40,18 @@ const check = (cond, detail = '') => {
 };
 
 const { createApp } = await import(join(REPO, 'server', 'dist', 'app.js'));
+const { readSaver } = await import(join(REPO, 'server', 'dist', 'savers.js'));
+const { packSaver } = await import(join(REPO, 'screensavers', 'lib', 'pack.mjs'));
 
 const dir = await mkdtemp(join(tmpdir(), 'onair-adminui-browser-'));
+const gradient = (id, name) =>
+  packSaver({ id, name, theme: 'Test', background: { top: '#102040', bottom: '#204060' } });
+await mkdir(join(dir, 'built'));
+await writeFile(join(dir, 'built', 'shipped.onsaver'), gradient('shipped', 'Shipped one'));
 const app = await createApp({
   configFile: join(dir, 'config.json'),
   stateFile: join(dir, 'state.json'),
+  builtinSaversDir: join(dir, 'built'),
   port: 0,
   bind: 'loopback',
   // Device settings are real form data, but a browser test must never drive their hosts.
@@ -141,7 +148,7 @@ test('every rail entry REVEALS its own section and hides the others (#52)');
 {
   await page.click('#view-advanced');
   const ids = await page.$$eval('#rail button', (bs) => bs.map((b) => b.dataset.sec));
-  check(ids.length === 5, `expected all five sections in advanced view, got ${ids.join(',')}`);
+  check(ids.length === 6, `expected all six sections in advanced view, got ${ids.join(',')}`);
 
   for (const id of ids) {
     await page.click(`#rail button[data-sec="${id}"]`);
@@ -174,8 +181,8 @@ test('SIMPLE view carries only the sections that hold things you set');
   await page.click('#view-simple');
   const ids = await page.$$eval('#rail button', (bs) => bs.map((b) => b.dataset.sec));
   check(
-    JSON.stringify(ids) === JSON.stringify(['states', 'admin']),
-    `simple view rail should be States + Admin, got [${ids.join(',')}]`,
+    JSON.stringify(ids) === JSON.stringify(['states', 'savers', 'admin']),
+    `simple view rail should be States + Screensavers + Admin, got [${ids.join(',')}]`,
   );
   const statusVisible = await page.evaluate(() => !document.getElementById('sec-status').hidden);
   check(!statusVisible, 'the diagnostics section is still on screen in simple view');
@@ -935,6 +942,151 @@ test('the machine passphrase follows the environment override without revealing 
   await page.evaluate(() => { envInfo = { overrides: [], effective: {} }; renderFields(); });
   check(await page.locator('#f-passphrase-machine-clients-').evaluate((i) => !i.readOnly),
         'removing the override did not make the document field editable again');
+}
+
+// ---------------------------------------------------------------------------
+// Screensavers.
+
+const cards = () => page.$$eval('#saver-cards .saver', (nodes) => nodes.map((n) => ({
+  id: n.dataset.id,
+  name: n.querySelector('.saver-name').textContent,
+  builtin: n.querySelector('.badge') !== null,
+  canDelete: n.querySelector('button') !== null,
+  pictured: n.querySelector('img').naturalWidth === 400,
+})));
+const cardCount = (n) =>
+  page.waitForFunction((want) => document.querySelectorAll('#saver-cards .saver').length === want, n);
+const fileOf = async (id) => Buffer.from(await (await fetch(`${base}/config/savers/${id}/file`)).arrayBuffer());
+
+test('the Screensavers section lists what the server has, and a built-in has no Delete');
+{
+  await page.evaluate(() => { resetDraft(); editing = {}; renderAll(); });
+  await page.click('#view-simple');
+  await page.click('#rail button[data-sec="savers"]');
+  await cardCount(1);
+  const [card] = await cards();
+  check(card.name === 'Shipped one' && card.builtin && !card.canDelete, JSON.stringify(card));
+}
+
+test('the section links to the screensaver page of the primary panel');
+{
+  const shown = await page.evaluate(() => {
+    const was = live.devices;
+    live.devices = [{ id: 'a', host: '192.0.2.1', primary: false }, { id: 'b', host: '192.0.2.2', primary: true }];
+    renderSaverLink();
+    const href = document.querySelector('#savers-where a').getAttribute('href');
+    live.devices = was;
+    renderSaverLink();
+    return href;
+  });
+  check(shown === 'http://192.0.2.2/onair/savers', `the link goes to ${shown}`);
+}
+
+test('a picture becomes a screensaver the server accepts');
+{
+  // A tall picture, red above and blue below, so the crop position is visible in the result.
+  const png = Buffer.from(await page.evaluate(() => {
+    const c = document.createElement('canvas');
+    c.width = 400; c.height = 800;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#ff0000'; ctx.fillRect(0, 0, 400, 400);
+    ctx.fillStyle = '#0000ff'; ctx.fillRect(0, 400, 400, 400);
+    return c.toDataURL('image/png').split(',')[1];
+  }), 'base64');
+  await page.setInputFiles('#saver-file', { name: 'My_dog.png', mimeType: 'image/png', buffer: png });
+  await page.waitForSelector('#saver-maker:not([hidden])');
+  check(await page.inputValue('#maker-name') === 'My dog', 'the name does not start from the file name');
+
+  await page.selectOption('#maker-fall', 'heavySnow');
+  await page.check('#maker-stars');
+  await page.selectOption('#maker-text', 'bottom');
+  const canvasHash = () => page.evaluate(() => document.getElementById('maker-canvas').toDataURL().length);
+  const first = await canvasHash();
+  await page.waitForTimeout(300);
+  check(await canvasHash() !== first, 'the preview is not moving');
+
+  // Dragging the picture down shows its top.
+  await page.locator('#maker-canvas').scrollIntoViewIfNeeded();
+  const box = await page.locator('#maker-canvas').boundingBox();
+  // From the middle, because the sticky header can cover the top of the canvas.
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y + 100, { steps: 5 });
+  await page.mouse.up();
+  check(Number(await page.inputValue('#maker-crop')) < 50, 'dragging did not move the picture');
+  await page.evaluate(() => {
+    const crop = document.getElementById('maker-crop');
+    crop.value = 0;
+    crop.dispatchEvent(new Event('input'));
+  });
+
+  await page.click('#maker-add');
+  await cardCount(2);
+  await page.waitForFunction(() => document.querySelector('.saver[data-id="my-dog"] img').naturalWidth === 400);
+  const made = (await cards()).find((c) => c.id === 'my-dog');
+  check(made && made.canDelete && !made.builtin && made.pictured, JSON.stringify(made));
+  check(await page.isHidden('#saver-maker'), 'the form stayed open after the upload');
+
+  const bytes = await fileOf('my-dog');
+  const saver = readSaver(bytes);
+  check(saver.theme === 'My pictures' && saver.preview.type === 'image/jpeg', JSON.stringify({ ...saver, preview: null }));
+  check(bytes.readUInt16LE(16) === 4, `expected stars and three snow layers, got ${bytes.readUInt16LE(16)}`);
+  check(bytes.readInt16LE(26) === 370, `the clock text is at y ${bytes.readInt16LE(26)}`);
+  const asset = 96 + bytes.readUInt16LE(18) * 16;
+  const middle = bytes.readUInt16LE(bytes.readUInt32LE(asset + 8) + (240 * 800 + 400) * 2);
+  check(middle === 0xf800, `the middle of the picture should be red at the top crop, got 0x${middle.toString(16)}`);
+}
+
+test('every falling choice makes a file the server can read');
+{
+  for (const [fall, layers] of [['none', 0], ['lightSnow', 3], ['embers', 1], ['confetti', 1]]) {
+    const made = Buffer.from(await page.evaluate((kind) => {
+      const e = FALLING[kind]();
+      return Array.from(SaverPack.packSaver({ id: 'x', name: 'x', background: { top: '#000000', bottom: '#000000' }, ...e }));
+    }, fall));
+    let error = '';
+    try { readSaver(made); } catch (e) { error = e.message; }
+    check(error === '' && made.readUInt16LE(16) === layers, `${fall}: ${error || made.readUInt16LE(16) + ' layers'}`);
+  }
+}
+
+test('an .onsaver file uploads as it is, and replacing one asks first');
+{
+  const file = (name) => ({ name: 'x.onsaver', mimeType: '', buffer: Buffer.from(gradient('mine', name)) });
+  await page.setInputFiles('#saver-file', file('First'));
+  await cardCount(3);
+  check((await fileOf('mine')).equals(file('First').buffer), 'the stored file is not the one that was chosen');
+
+  await page.setInputFiles('#saver-file', file('Second'));
+  await page.waitForSelector('#modal:not([hidden])');
+  await page.click('#modal-cancel');
+  check(readSaver(await fileOf('mine')).name === 'First', 'it was replaced without an answer');
+
+  await page.setInputFiles('#saver-file', file('Second'));
+  await page.waitForSelector('#modal:not([hidden])');
+  await page.click('#modal-ok');
+  await page.waitForSelector('.saver-name:text-is("Second")');
+  check((await cards()).length === 3, 'replacing added a card');
+}
+
+test('a file that is not usable says why');
+{
+  await page.setInputFiles('#saver-file', { name: 'bad.onsaver', mimeType: '', buffer: Buffer.from('nonsense') });
+  await page.waitForFunction(() => /not a screensaver/.test(document.getElementById('saver-add-err').textContent));
+  await page.setInputFiles('#saver-file', { name: 'bad.png', mimeType: 'image/png', buffer: Buffer.from('nonsense') });
+  await page.waitForFunction(() => /cannot open that picture/.test(document.getElementById('saver-add-err').textContent));
+  check((await cards()).length === 3, 'a rejected file made a card');
+}
+
+test('Delete asks, then removes the card and the file');
+{
+  await page.click('.saver[data-id="my-dog"] button');
+  await page.waitForSelector('#modal:not([hidden])');
+  await page.click('#modal-ok');
+  await cardCount(2);
+  check((await fetch(`${base}/config/savers/my-dog/file`)).status === 404, 'the file is still served');
+  check(await page.isHidden('#modal'), 'the dialog stayed open');
 }
 
 test('no page errors were raised at any point');

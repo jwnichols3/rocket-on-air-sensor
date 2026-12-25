@@ -11,6 +11,8 @@ The console provides:
   live contrast check.
 - A device list with one primary, optional secondary panels, per-device reachability,
   and links to each panel's settings and night schedule.
+- Screensavers: previews of every one the Receiver has, delete for uploads, and adding one
+  from an `.onsaver` file or any picture. Which one shows is chosen on the panel's own page.
 - Machine passphrase, admin credentials, port, binding, shortcuts, and factory reset.
 - Draft staging: **Save row** stages an edit; **Save all** sends the complete document
   with its version. **Discard all** returns to the last loaded document.
@@ -34,7 +36,8 @@ npm test -w admin-ui
 ```
 
 Run these from the repository root. `build.mjs` inlines `src/index.html`, `app.css`,
-and `app.js` into `server/public/admin/index.html`; there is no frontend framework
+and `app.js`, plus the file writer in `../screensavers/lib/`, into
+`server/public/admin/index.html`; there is no frontend framework
 or runtime bundler. That path is served by an installed Receiver, so build in an
 isolated checkout when testing without updating the live console.
 
