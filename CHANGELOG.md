@@ -2,8 +2,9 @@
 
 ## Unreleased
 
-- Added screensavers for the CrowPanel: four Christmas designs that play on holidays, after
-  work hours or whenever the state is AVAILABLE, with the date and time and the word AVAILABLE
+- Added screensavers for the CrowPanel: four Christmas designs and twelve everyday ones
+  (nature, sky and city), grouped by theme in the menu. They play on holidays, after work
+  hours or whenever the state is AVAILABLE, with the date and time and the word AVAILABLE
   as separate options on top. Hours are set per day of the week on the panel's own page.
 - Added a Screensavers section to the admin console for adding and deleting them, from a
   picture or an `.onsaver` file. No reflash is needed.

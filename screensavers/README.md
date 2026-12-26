@@ -1,7 +1,14 @@
 # screensavers
 
 What the wall panel shows instead of the plain AVAILABLE screen, outside work hours and on
-holidays. Four Christmas ones are built in: `village`, `sleigh`, `lights` and `hearth`.
+holidays. Built in, by theme:
+
+- **Christmas:** `village`, `sleigh`, `lights`, `hearth`
+- **City:** `city`, `neon`, `rain`, `studio`
+- **Nature:** `autumn`, `blossom`, `campfire`, `fireflies`, `reef`, `sunset`
+- **Sky:** `balloons`, `space`
+
+The theme is free text in the file. It groups the menu on the panel's settings page.
 
 ## Choose one, and when it plays
 
@@ -32,7 +39,8 @@ into that folder works too.
    background, small pictures and the layers that move them. `tools/build.mjs` documents the
    shape, and `lib/pack.mjs` every setting.
 2. `node screensavers/tools/build.mjs <id> --frames <folder>` writes `built/<id>.onsaver` and
-   sample pictures drawn by the panel's own engine.
+   sample pictures drawn by the panel's own engine. A Receiver running from this folder serves
+   `built/` at once; add `--out <folder>` to keep a draft away from the panel.
 3. Upload the file, or commit it to make it built in.
 
 Watch the "% of the screen changes per frame" line. The panel repaints only what moved: about
