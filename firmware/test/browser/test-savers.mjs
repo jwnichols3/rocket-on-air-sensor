@@ -20,7 +20,8 @@ const panel = {
   playing: true, preview: false, why: 'Playing: it is a holiday.', saver: 'village', problem: '',
   state: 'AVAILABLE', clock: '10:28 AM', date: 'Friday, December 25', server: '10.0.0.5:8484',
   night: ['20:00', '07:00'], catalog: true,
-  savers: [{ id: 'village', name: 'Snowy village', theme: 'christmas' }, { id: 'lights', name: '<b>Lights</b>', theme: 'christmas' }],
+  savers: [{ id: 'village', name: 'Snowy village', theme: 'christmas' }, { id: 'lights', name: '<b>Lights</b>', theme: 'christmas' },
+    { id: 'reef', name: 'Coral reef', theme: 'nature' }, { id: 'mine', name: 'My picture', theme: '' }],
   rules: [rule(true), rule(true), rule(false)],
   days: [0, 0, 0, 0, 0, 1, 1].map(day),
   holidays: [{ on: true, from: '12-24', to: '01-01', name: 'Christmas', saver: '' }],
@@ -63,6 +64,12 @@ try {
   check((await page.textContent('#night')).includes('8:00 PM to 7:00 AM'))
   check(!await page.isVisible('#stop'), 'Stop preview is only for a preview')
   for (const part of ['rules', 'days', 'holidays']) check(await page.isDisabled(`#save-${part}`), `${part} is unchanged`)
+
+  test('the menu is grouped by theme')
+  const groups = await page.locator('#rules .card').first().locator('select optgroup')
+    .evaluateAll((all) => all.map((g) => [g.label, ...Array.from(g.children, (o) => o.value)].join(' ')))
+  check(groups.join(', ') === 'Christmas village lights, Nature reef, Other mine', groups.join(', '))
+  check(await page.locator('.hol select').last().locator('> option').first().textContent() === 'Holiday choice above')
 
   test('a week of different hours')
   await page.click('[data-week="07:00-19:00"]')

@@ -111,16 +111,24 @@ button.go { background: var(--accent-soft); border-color: var(--accent) }
     l.box = box;
     return l;
   }
+  // An option is [value, text] or [value, text, group]. The options of one group come together.
   function pick(options, value) {
-    var s = el('select');
-    options.forEach(function (o) { s.append(el('option', { value: o[0], textContent: o[1] })) });
+    var s = el('select'), box = s;
+    options.forEach(function (o) {
+      if (!o[2]) box = s;
+      else if (box.label !== o[2]) s.append(box = el('optgroup', { label: o[2] }));
+      box.append(el('option', { value: o[0], textContent: o[1] }));
+    });
     if (!options.some(function (o) { return o[0] === String(value) }))
       s.append(el('option', { value: value, textContent: value + ' (missing)' }));
     s.value = value;
     return s;
   }
   function savers(value, blank) {
-    var list = data.savers.map(function (s) { return [s.id, s.name] });
+    var list = data.savers.map(function (s) {
+      var t = s.theme || 'other';
+      return [s.id, s.name, t.charAt(0).toUpperCase() + t.slice(1)];
+    });
     return pick(blank ? [['', 'Holiday choice above']].concat(list) : list, value);
   }
   function say(ok, text) {

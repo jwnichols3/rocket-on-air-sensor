@@ -60,6 +60,7 @@ struct Player {
   uint8_t *text{nullptr};
   uint8_t *shade{nullptr};
   bool loaded{false};
+  uint32_t files{0};  // counts files let go, so work begun for one is never used for the next
 };
 
 inline Player &player() {
@@ -170,6 +171,7 @@ inline bool fetch_catalog() {
 inline void unload(Player &p) {
   xSemaphoreTake(p.glass, portMAX_DELAY);
   p.loaded = false;
+  p.files++;
   p.text_key.clear();
   xSemaphoreGive(p.glass);
   if (p.file != nullptr)
@@ -365,6 +367,7 @@ inline void update_text(const Decision &d, const onair::View &view) {
     return;
   }
   const TextSpot spot = p.engine->spot;
+  const uint32_t file = p.files;
   xSemaphoreGive(p.glass);
 
   // Heights of capitals and digits in these fonts, which is what the eye centres on.
@@ -457,10 +460,13 @@ inline void update_text(const Decision &d, const onair::View &view) {
   }
 
   xSemaphoreTake(p.glass, portMAX_DELAY);
-  p.engine->set_overlay(o);
-  std::swap(text, p.text);
-  std::swap(shade, p.shade);
-  p.text_key = key;
+  // Laid out for the spot of a file that has since gone: dropped, and drawn again on a later tick.
+  if (p.files == file) {
+    p.engine->set_overlay(o);
+    std::swap(text, p.text);
+    std::swap(shade, p.shade);
+    p.text_key = key;
+  }
   xSemaphoreGive(p.glass);
   heap_caps_free(text);
   heap_caps_free(shade);

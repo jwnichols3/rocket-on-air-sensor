@@ -1,6 +1,6 @@
 // Generates the built-in screensavers: scenes/<id>/scene.mjs -> built/<id>.onsaver
 //
-//   node screensavers/tools/build.mjs [id ...] [--frames DIR]
+//   node screensavers/tools/build.mjs [id ...] [--frames DIR] [--out DIR]
 //
 // A scene is an ES module that runs in a browser page, because a canvas is the drawing tool:
 //
@@ -13,6 +13,7 @@
 // The return value is what packSaver() in ../lib/pack.mjs takes, without `preview`. The
 // preview is a frame drawn by the panel's own engine, so the picture in the admin console is
 // what the glass shows. `--frames DIR` keeps a contact set of such frames for judging a design.
+// `--out DIR` writes the file there and not into `built/`, which a running Receiver serves at once.
 import { execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { existsSync } from 'node:fs';
@@ -24,8 +25,12 @@ import { chromium } from 'playwright';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
-const at = args.indexOf('--frames');
-const framesDir = at >= 0 ? args.splice(at, 2)[1] : null;
+const option = (name) => {
+  const at = args.indexOf(name);
+  return at >= 0 ? args.splice(at, 2)[1] : null;
+};
+const framesDir = option('--frames');
+const outDir = option('--out') ?? join(root, 'built');
 const ids = args.length
   ? args
   : (await readdir(join(root, 'scenes'))).filter((d) => existsSync(join(root, 'scenes', d, 'scene.mjs')));
@@ -91,8 +96,8 @@ try {
     process.stdout.write(report);
     const png = (await readFile(join(out, '6000.png'))).toString('base64');
     const file = Buffer.from(await build(id, png), 'base64');
-    await mkdir(join(root, 'built'), { recursive: true });
-    await writeFile(join(root, 'built', `${id}.onsaver`), file);
+    await mkdir(outDir, { recursive: true });
+    await writeFile(join(outDir, `${id}.onsaver`), file);
     console.log(`${id}: ${(file.length / 1024).toFixed(0)} kB`);
   }
 } finally {
